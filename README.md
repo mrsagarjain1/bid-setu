@@ -1,4 +1,4 @@
-# PNC Bidding AI — Road Construction Tenders Backend
+# PNC Bidding AI | Road Construction Tenders Backend
 
 An async Python 3.12 backend for collecting active Indian government road-construction tenders (`asyncio` + `primp` + `selectolax`), normalizing and storing them in MongoDB (`pymongo` native async), and serving a Tender247-style REST API via FastAPI for frontend UIs and downstream LangChain AI workflows.
 
