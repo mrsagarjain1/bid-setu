@@ -43,6 +43,7 @@ from bid_setu.domain.documents import (
     TenderChunk,
     TenderDocumentRecord,
     display_labels,
+    document_file_path,
     infer_document_kind,
     make_document_id,
     parse_corrigendum_number,
@@ -287,7 +288,7 @@ class IngestService:
         return self._active
 
     def document_path(self, tender_id: str, doc_id: str) -> Path:
-        return (self._settings.data_dir / "documents" / tender_id / f"{doc_id}.pdf").resolve()
+        return document_file_path(self._settings.data_dir, tender_id, doc_id)
 
     async def start(
         self,

@@ -116,7 +116,11 @@ def build_services(settings: Settings, db: AsyncDatabase[dict[str, Any]]) -> Ser
         brief_service=brief_service,
         ingest_service=ingest_service,
         insights_service=InsightsService(
-            tenders=tenders, documents=documents, briefs=brief_service
+            tenders=tenders,
+            documents=documents,
+            pages=pages,
+            briefs=brief_service,
+            data_dir=settings.data_dir,
         ),
         ask_service=AskService(
             settings=settings,

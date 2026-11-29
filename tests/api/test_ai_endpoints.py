@@ -385,6 +385,8 @@ async def test_the_openapi_schema_builds_and_lists_every_new_endpoint(ai):
     paths = res.json()["paths"]
     expected = {
         "/api/v1/tenders/{tender_id}/documents": {"get"},
+        "/api/v1/tenders/{tender_id}/documents/{doc_id}/file": {"get"},
+        "/api/v1/tenders/{tender_id}/documents/{doc_id}/pages/{page_no}": {"get"},
         "/api/v1/tenders/{tender_id}/brief": {"get", "post"},
         "/api/v1/tenders/{tender_id}/timeline": {"get"},
         "/api/v1/tenders/{tender_id}/calendar.ics": {"get"},

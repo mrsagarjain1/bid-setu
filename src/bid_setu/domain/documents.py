@@ -6,6 +6,7 @@ import hashlib
 import re
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -35,6 +36,14 @@ def make_document_id(tender_id: str, url: str) -> str:
     """Deterministic id for one document of one tender (stable across scrapes)."""
     digest = hashlib.sha256(f"{tender_id}|{url}".encode()).hexdigest()[:16]
     return f"doc_{digest}"
+
+
+def document_file_path(data_dir: Path, tender_id: str, doc_id: str) -> Path:
+    """Where the downloaded PDF of one document is kept. The file may not exist (yet).
+
+    Only ids that bid-setu made itself (`tnd_...`, `doc_...`) are ever put in this path.
+    """
+    return (data_dir / "documents" / tender_id / f"{doc_id}.pdf").resolve()
 
 
 _ROMAN = {

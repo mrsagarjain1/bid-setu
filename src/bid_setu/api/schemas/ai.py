@@ -70,9 +70,15 @@ class DocumentStatusResponse(BaseModel):
     chunk_count: int
     size_bytes: int | None
     processed_at: datetime | None
+    file_available: bool = Field(
+        default=False,
+        description="True when the PDF is stored on the server and can be opened from `/file`.",
+    )
 
     @classmethod
-    def from_domain(cls, record: TenderDocumentRecord) -> DocumentStatusResponse:
+    def from_domain(
+        cls, record: TenderDocumentRecord, *, file_available: bool = False
+    ) -> DocumentStatusResponse:
         return cls(
             id=record.id,
             kind=record.kind,
@@ -88,7 +94,22 @@ class DocumentStatusResponse(BaseModel):
             chunk_count=record.chunk_count,
             size_bytes=record.size_bytes,
             processed_at=record.processed_at,
+            file_available=file_available,
         )
+
+
+class DocumentPageResponse(BaseModel):
+    """The text that was read from one page of a document. Page numbers start at 1."""
+
+    tender_id: str
+    doc_id: str
+    label: str
+    kind: DocumentKind
+    page_no: int
+    page_count: int
+    text: str
+    from_ocr: bool = Field(description="True when the text came from OCR, so check exact figures.")
+    unread: bool = Field(description="True when this page was not read (the text is empty).")
 
 
 class AskRequest(BaseModel):

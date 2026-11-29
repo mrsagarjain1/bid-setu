@@ -108,7 +108,9 @@ async def _build(tmp_path: Path, *, read_documents: bool, llm_key: bool) -> tupl
     insights = InsightsService(
         tenders=tenders,  # type: ignore[arg-type]
         documents=documents,  # type: ignore[arg-type]
+        pages=page_store,  # type: ignore[arg-type]
         briefs=brief_service,
+        data_dir=settings.data_dir,
     )
     ask_service = AskService(
         settings=settings,

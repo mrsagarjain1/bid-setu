@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import Response
+from fastapi import Path as PathParam
+from fastapi.responses import FileResponse, Response
 
 from bid_setu.api.deps import (
     get_ask_service,
@@ -22,6 +23,7 @@ from bid_setu.api.schemas.ai import (
     BriefGenerateRequest,
     BriefResponse,
     BriefSize,
+    DocumentPageResponse,
     DocumentStatusResponse,
     GlobalAskRequest,
     SearchRequest,
@@ -94,8 +96,61 @@ async def list_tender_documents(
     tender_id: str,
     service: InsightsService = Depends(get_insights_service),
 ) -> list[DocumentStatusResponse]:
-    _, records = await service.list_documents(tender_id)
-    return [DocumentStatusResponse.from_domain(r) for r in records]
+    tender, records = await service.list_documents(tender_id)
+    stored = await service.stored_files(tender, records)
+    return [DocumentStatusResponse.from_domain(r, file_available=stored[r.id]) for r in records]
+
+
+@router.get(
+    "/tenders/{tender_id}/documents/{doc_id}/file",
+    summary="The stored PDF of a document (for a viewer)",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def get_document_file(
+    tender_id: str,
+    doc_id: str,
+    service: InsightsService = Depends(get_insights_service),
+) -> FileResponse:
+    """The PDF as downloaded from the portal, shown inline. Byte ranges are supported."""
+    stored = await service.get_document_file(tender_id, doc_id)
+    stem = re.sub(
+        r"[^A-Za-z0-9_.-]+",
+        "-",
+        f"{stored.tender.portal_tender_id or stored.tender.id}-{stored.record.label}",
+    ).strip("-.")
+    stem = re.sub(r"\.pdf$", "", stem, flags=re.IGNORECASE)
+    return FileResponse(
+        stored.path,
+        media_type="application/pdf",
+        filename=f"{stem[:100]}.pdf",
+        content_disposition_type="inline",
+    )
+
+
+@router.get(
+    "/tenders/{tender_id}/documents/{doc_id}/pages/{page_no}",
+    response_model=DocumentPageResponse,
+    summary="The text that was read from one page of a document",
+)
+async def get_document_page(
+    tender_id: str,
+    doc_id: str,
+    page_no: int = PathParam(ge=1, description="Page number as in a PDF viewer, starting at 1."),
+    service: InsightsService = Depends(get_insights_service),
+) -> DocumentPageResponse:
+    view = await service.get_document_page(tender_id, doc_id, page_no)
+    return DocumentPageResponse(
+        tender_id=view.tender.id,
+        doc_id=view.record.id,
+        label=view.record.label,
+        kind=view.record.kind,
+        page_no=view.page_no,
+        page_count=view.record.page_count or view.page_no,
+        text=view.text,
+        from_ocr=view.from_ocr,
+        unread=view.unread,
+    )
 
 
 @router.get(

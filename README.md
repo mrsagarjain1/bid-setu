@@ -304,6 +304,9 @@ uv run bid-setu-api --host 0.0.0.0 --port 8000
 ```
 Interactive documentation: `http://127.0.0.1:8000/docs` (Swagger) and `/redoc`. The server starts even when the database is unreachable: `/api/v1/health` then answers 503 and data endpoints answer 503 `database_unavailable`.
 
+### Web UI
+A Next.js interface lives next to this project, in the `ui-bid-setu` folder (its own README has the steps). It calls this API through its own server, which adds `ADMIN_API_KEY` for the calls that need it. The key therefore never reaches the browser, and CORS does not come into play. It opens a document's PDF and the text of a page through `/tenders/{id}/documents/{doc_id}/file` and `/pages/{page_no}`.
+
 ---
 
 ## API Reference (`/api/v1`)
@@ -316,7 +319,9 @@ Anything that spends model tokens or embedding queries needs the `X-API-Key` hea
 | `GET` | `/tenders` | Public | Paginated, filterable cards (value, EMD, `changed` badge, five-line summary) |
 | `GET` | `/tenders/{id}` | Public | Full details, documents, history |
 | `GET` | `/filters`, `/categories`, `/stats`, `/sources` | Public | UI facets, chips, KPIs, portal status |
-| `GET` | `/tenders/{id}/documents` | Public | Each document and how far reading it has got (pages, OCR pages, unread pages, errors) |
+| `GET` | `/tenders/{id}/documents` | Public | Each document and how far reading it has got (pages, OCR pages, unread pages, errors), and `file_available` when its PDF is stored on the server |
+| `GET` | `/tenders/{id}/documents/{doc_id}/file` | Public | The stored PDF, shown inline, with byte ranges so a viewer can load one page at a time. `404` when the PDF is not stored (drawings, failed downloads) |
+| `GET` | `/tenders/{id}/documents/{doc_id}/pages/{page_no}` | Public | The text read from one page (page numbers start at 1, as in a PDF viewer), with `from_ocr` and `unread` flags |
 | `GET` | `/tenders/{id}/brief?size=five_line\|one_page\|full` | Public | The brief (default `one_page`). Only verified facts are returned unless `include_unverified=true` |
 | `POST` | `/tenders/{id}/brief` | Key | Make or refresh the brief. Body `{"force": true}` makes it again even if nothing changed. Takes about a minute |
 | `GET` | `/tenders/{id}/timeline` | Public | Dates with every corrigendum applied; from the portal page alone until a brief exists |
@@ -572,7 +577,7 @@ uv run ruff check src tests
 uv run pytest
 ```
 
-- The suite has 316 tests. It builds its own PDFs (text and picture-of-text pages), so the reader, OCR, chunker and ingest pipeline run for real. OCR tests use Tesseract when it is installed and are skipped otherwise.
+- The suite has 326 tests. It builds its own PDFs (text and picture-of-text pages), so the reader, OCR, chunker and ingest pipeline run for real. OCR tests use Tesseract when it is installed and are skipped otherwise.
 - The brief, timeline, calendar, ask and ingest services are tested with in-memory repositories and a scripted model (`tests/fakes.py`). `tests/gold.py` and `tests/gold_docs.py` hold the real gold tender's dates, page text and model replies, including the conflicting dates in corrigendum 2.
 - Tests that need your Atlas cluster or the Bedrock key are not part of `pytest`; see [Verification status](#verification-status).
 - `pyproject.toml` adds `tests/` to the Python path so tests can share `fakes.py`.
