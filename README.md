@@ -1,4 +1,4 @@
-# bid-setu — Road Construction Tenders: documents, brief, timeline and questions
+# bid-setu | Road Construction Tenders: documents, brief, timeline and questions
 
 An async Python 3.12 backend that collects active Indian government road-construction tenders, reads their PDF documents (with OCR for scans), and answers questions about them. It stores everything in MongoDB and serves a Tender247-style REST API through FastAPI for frontend UIs.
 
