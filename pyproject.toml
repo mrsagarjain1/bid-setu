@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pnc-bidding-ai"
+version = "0.1.0"
+description = "Async government road-construction tender scraper and FastAPI backend with MongoDB storage, ready for LangChain integration."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "certifi>=2024.8.30",
+    "fastapi>=0.165.0",
+    "primp>=2.0.1",
+    "pydantic-settings>=2.16.3",
+    "pymongo>=4.20.2",
+    "python-dotenv>=1.2.4",
+    "selectolax>=1.0.2",
+    "tenacity>=9.2.1",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[project.scripts]
+pnc-api = "pnc_bidding.cli:run_api"
+pnc-scrape = "pnc_bidding.cli:run_scrape"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pnc_bidding"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-ra -q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
+ignore = ["B008", "E501"]
