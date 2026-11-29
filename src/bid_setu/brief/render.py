@@ -12,6 +12,7 @@ from bid_setu.domain.brief import (
     DEADLINE_EVENTS,
     CorrigendumFact,
     DateEvent,
+    EligibilityItem,
     FactSource,
     TenderFacts,
     Timeline,
@@ -25,6 +26,17 @@ from bid_setu.domain.formatting import (
     format_rupees,
 )
 from bid_setu.domain.models import Tender
+
+ELIGIBILITY_ORDER = (
+    "technical_capacity",
+    "financial_capacity",
+    "experience",
+    "bid_capacity",
+    "joint_venture",
+    "local_content",
+    "registration",
+)
+"""Which kinds of eligibility rule lead the five-line brief, most important first."""
 
 MAX_FORMS_SHOWN = 15
 MAX_SEARCH_TEXT_CHARS = 30_000
@@ -136,6 +148,29 @@ def extension_text(timeline: Timeline) -> str:
     return f"changed {times}"
 
 
+def eligibility_highlights(items: list[EligibilityItem], *, count: int = 3) -> list[str]:
+    """The most useful eligibility rules for one line: one per kind, with the amount when there is one."""
+    chosen: list[EligibilityItem] = []
+    for kind in (*ELIGIBILITY_ORDER, "other"):
+        of_kind = [
+            item
+            for item in items
+            if (item.kind if item.kind in ELIGIBILITY_ORDER else "other") == kind
+        ]
+        if not of_kind:
+            continue
+        chosen.append(next((item for item in of_kind if item.amount_inr), of_kind[0]))
+        if len(chosen) == count:
+            break
+    labels: list[str] = []
+    for item in chosen:
+        title = item.title.strip() or item.kind.replace("_", " ").title()
+        labels.append(
+            f"{title} {format_amount_short(item.amount_inr)}" if item.amount_inr else title
+        )
+    return labels
+
+
 def render_five_line(
     tender: Tender,
     facts: TenderFacts,
@@ -186,10 +221,9 @@ def render_five_line(
             text += ". Check the portal: the dates disagree"
         lines.append(text)
 
-    if facts.eligibility:
-        titles = [item.title for item in facts.eligibility[:3] if item.title]
-        if titles:
-            lines.append("Eligibility: " + "; ".join(titles))
+    highlights = eligibility_highlights(facts.eligibility)
+    if highlights:
+        lines.append("Eligibility: " + "; ".join(highlights))
 
     return "\n".join(lines[:5])
 

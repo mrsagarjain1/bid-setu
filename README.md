@@ -27,7 +27,7 @@ Before step 3, check three things: your current IP address is on the Atlas **Net
 - **Reads the documents** of each tender: NIT, RFP, DCA, schedules and corrigenda. Drawings are listed but skipped. Scanned pages are read with Tesseract.
 - **Writes a brief (AI Summary)** in three sizes: five lines for a card, one page for the detail view, and every section for the deep view.
 - **Builds the corrigendum timeline**: the original dates, each corrigendum applied in order, conflicts between documents, and how many times and by how many days the bid due date moved.
-- **Makes a deadline calendar** (`.ics`) that Google, Outlook and Apple Calendar can import. Each entry has a stable id and a version number that rises with every corrigendum, which calendar apps use to update an event instead of duplicating it when you import the file again (not tested in every app).
+- **Makes a deadline calendar** (`.ics`) that Google, Outlook and Apple Calendar can import. Each entry has a stable id and a version number that rises with every corrigendum, which calendar apps use to update an event instead of duplicating it when you import the file again (not tested in a real calendar app yet).
 - **Answers questions** about one tender or many ("Ask the tender"). Every claim carries a quote that was found on a page of the document, with the document name and page number.
 - **Fills the cards**: estimated cost, bid security (EMD) and RFP fee read from the documents are written onto the tender, and a card shows a "changed" badge when the dates or documents changed.
 
@@ -50,7 +50,7 @@ A language model reads long documents and can misread or invent. bid-setu does n
 4. **The timeline is computed by code, not by the model.** The model only reads dates out of each document. Applying corrigenda in order, counting extensions, and spotting a corrigendum that quotes a different "current" date than the earlier documents are plain, repeatable code. Numbered corrigenda are applied by their number, so a letter whose issue date could not be read does not bring back an old date. A letter with no number is placed by its issue date; one with neither goes last, and any date mismatch it causes is flagged as a conflict.
 5. **The brief text is written by code from verified facts.** No unchecked model prose reaches the five-line or one-page brief.
 6. **Figures that contradict each other are not trusted.** If the bid security is a tiny or impossible share of the stated cost (outside 0.05% to 10%), the cost is marked unconfirmed and is not shown or written onto the card.
-7. **Answers get a soft check too.** Numbers, dates and clock times in a claim are compared with its quotes, and a mismatch is flagged "check this figure or date against the quote".
+7. **Answers get a soft check too.** Numbers, dates and clock times in a claim are compared with its quotes, and a mismatch is flagged "check this figure or date against the quote". Ids such as `NH-244` or `2026_NHIDC_925785_1` are names, not figures, so their digits are not compared.
 8. **Dates the documents do not state** (GeM bids keep them on the portal) are taken from the portal page, by day only, and the brief says so.
 9. **A "check the portal" note** is added to the five-line brief whenever the documents disagree with each other or with the portal.
 
@@ -103,7 +103,8 @@ flowchart LR
     DB --> API
 ```
 
-- **Hybrid search:** a meaning search (Atlas Vector Search, which makes the embeddings itself) and a keyword search (MongoDB text index) run together and are merged with reciprocal rank fusion (k = 60). If the vector index is not ready, keyword search alone still works.
+- **Hybrid search:** a meaning search (Atlas Vector Search, which makes the embeddings itself) and a keyword search (MongoDB text index) run together. The meaning search leads. The keyword search keeps 3 reserved places out of the 12 passages a question gets, so an exact term the meaning search misses can still reach the model. Plain rank fusion was tried first and scored below the meaning search alone on the real gold tender, so it was dropped (numbers in [Cost and speed](#cost-and-speed-measured)). If the vector index is not ready, keyword search alone still works.
+- **Notice and corrigenda always included:** for a question about up to 5 tenders, the first 2 passages of each notice (NIT) and the latest 8 corrigenda of each tender (1 passage each) are added to the search results, up to 16 passages in all. The cost, the bid security and the dates sit in a short table in the NIT, and a corrigendum changes what the RFP says, and search can miss both. A question across many tenders does not get these extra passages.
 - **asyncio throughout:** downloads, OCR processes, database calls and model calls are all async. PDF parsing runs on one worker thread (PyMuPDF is not thread-safe). A run reads several tenders at once and each tender's documents at once, limited by settings. If the event loop cannot start processes (uvicorn `--reload` on Windows), OCR falls back to a thread.
 - **Model:** Kimi K3.1 on Amazon Bedrock through the OpenAI-compatible Chat Completions endpoint (the OpenAI Python SDK). It is called for the brief (two calls that run together: facts from the NIT and RFP, and date changes from the corrigenda) and for each question.
 - **Politeness:** one shared download client spaces its requests by `SCRAPER_REQUEST_DELAY_SECONDS` even when several downloads run at once, and stops the whole run if a portal shows a CAPTCHA or maintenance page.
@@ -170,7 +171,7 @@ bid-setu/
 │   │   ├── calendar.py                # .ics file
 │   │   └── service.py                 # makes and stores a brief, writes amounts back
 │   ├── rag/
-│   │   ├── retrieval.py               # hybrid search and rank fusion
+│   │   ├── retrieval.py               # hybrid search, the meaning-led merge
 │   │   └── ask.py                     # question answering with verified citations
 │   ├── services/
 │   │   ├── tender_service.py          # Read/query orchestration
@@ -242,7 +243,8 @@ Copy `.env.example` to `.env` and fill in your credentials. All variables are op
 | `OCR_DPI` / `OCR_TIMEOUT_SECONDS` | `300` / `120` | Page image resolution and time allowed per page |
 | `TESSERACT_CMD` | auto | Path of `tesseract.exe` |
 | `CHUNK_MAX_WORDS` / `CHUNK_OVERLAP_WORDS` | `500` / `100` | Chunk size and overlap |
-| `RETRIEVAL_TOP_K` | `10` | Passages given to the model for a question |
+| `RETRIEVAL_TOP_K` | `12` | Passages search finds for a question (the notice and corrigenda of a small scope are added on top) |
+| `RETRIEVAL_KEYWORD_SLOTS` | `3` | How many of those places are kept for keyword hits (0 to 10) |
 | `RETRIEVAL_NUM_CANDIDATES` | `150` | Candidates the vector search considers |
 | `RETRIEVAL_MAX_SCOPE_TENDERS` | `200` | Most tenders one question may cover |
 | `ASK_MAX_QUESTION_CHARS` | `1000` | Longest question accepted |
@@ -414,13 +416,19 @@ Each fact has a `source` with `doc_label`, `page`, `quote`, `url`, `verified`, `
   "found": true,
   "answer_markdown": "- The bid security is Rs. 35,67,51,000. [1]",
   "claims": [{ "text": "The bid security is Rs. 35,67,51,000.", "citations": [1], "needs_check": false, "check_notes": [] }],
-  "citations": [{ "n": 1, "tender_id": "tnd_...", "doc_label": "RFP", "page": 50, "quote": "Bid Security (in Rs) 35,67,51,000", "url": "https://nhidcl.com/...", "verification": "ok" }],
+  "citations": [{ "n": 1, "tender_id": "tnd_...", "doc_label": "RFP", "page": 50, "quote": "Bid Security (ref 1.2.4) Rs. 35,67,51,000", "url": "https://nhidcl.com/...", "verification": "ok" }],
+  "not_found_note": null,
   "dropped_claims": 0,
+  "vector_search_used": true,
   "passages": [ "...the passages the model was given, with `cited` set on the ones it used..." ],
   "usage": { "calls": 1, "prompt_tokens": 9000, "completion_tokens": 700, "reasoning_tokens": 300 }
 }
 ```
-When nothing can be confirmed, `found` is `false`, `answer_markdown` says why, and nothing unverified is shown. `verification` is `ok`, `ok_page_corrected` (the quote was on a neighbouring page) or `ok_fuzzy` (matched with a small OCR difference).
+- **Nothing can be confirmed:** `found` is `false`, `answer_markdown` says why, and nothing unverified is shown.
+- **Only part of the question is answered:** `found` is `true`, the supported claims are shown, and `answer_markdown` ends with `_Not found in the documents: ..._`. The same text is in `not_found_note`. "What is the bid security and the toll rate for light vehicles?" gets the bid security and a note that the toll rate is not in the passages. When one tender in scope states no figure, the note says so (the GeM bid in the sample data leaves its EMD fields blank).
+- **One tender in scope:** claims do not repeat the tender's name. When several tenders are in scope, each claim starts with the tender's name.
+- **A question across all tenders only covers tenders whose documents were read.** Run `bid-setu-ingest` for the tenders you want covered.
+- `verification` is `ok`, `ok_page_corrected` (the quote was on a neighbouring page) or `ok_fuzzy` (matched with a small OCR difference).
 
 ### Errors
 Errors from the application use one shape: `{"error": {"code": "...", "message": "...", "details": {}}}`. Malformed request bodies use FastAPI's standard `422` format.
@@ -463,6 +471,7 @@ Measured on nine real NHIDCL tenders on 29 Nov 2026 (works, BOT, consultancy, a 
 | | Result |
 |---|---|
 | Reading and briefing one tender | 35 to 147 seconds each; works tenders took 76 to 147 s, the 10-page lease notice 35 s |
+| The gold tender on a real Atlas cluster | 125 seconds from the start of the run to a finished brief (8 documents, 445 chunks, 23 OCR pages; the two model calls took 10 s and 85 s). The very first run also waited about 78 s for the vector index. The model used 63,764 tokens in and 27,932 out, about $0.81 |
 | Documents and chunks | 48 documents (46 read, 2 drawings files skipped) and about 3,700 chunks in total |
 | OCR | about 0.5 to 1.5 seconds per page, two pages at a time. A 211-page scanned corrigendum was read to the 60-page limit and its other 110 pages were flagged unread |
 | Brief cost | about $0.8 on average, from $0.24 (the 10-page notice) to $1.27 (the dearest tender; its first model reply was cut off and had to be repeated, which is why the output limit was raised) |
@@ -477,22 +486,33 @@ Measured on nine real NHIDCL tenders on 29 Nov 2026 (works, BOT, consultancy, a 
 
 As of 29 Nov 2026.
 
-**Tested against real data**
+**Tested against real data, without a database (in-memory storage)**
 - Fetching and parsing NHIDCL listing and detail pages, and downloading the PDFs from nhidcl.com with the project's own client (streaming to disk, size limit, web-page and 404 detection, parallel downloads spaced by the politeness delay).
 - Reading nine real tenders: PDF text, OCR of scanned pages, cleaning, chunking.
 - Briefs made by Kimi K3.1 for all nine, checked by hand against the gold tender (`2026_NHIDC_925785_1`): costs, security, fee, periods, the whole date chain (25 Oct to 10 Dec, three extensions, 46 days), the three conflicting dates in corrigendum 2, eligibility and joint-venture shares.
-- Ten questions asked of the gold tender, with the documents held in memory: every citation verified and page-correct, and a question the documents cannot answer was refused.
 
-**Covered only by offline tests (no live run yet)**
-- Everything that writes to or queries the database: the scrape-to-database path after this build's changes (including the merge that keeps briefs and amounts), index creation, creating the `tender_chunks_vector` index with its `doc_kind` filter, `$vectorSearch` and `$text` queries through the repository code, and bulk page writes. Atlas refused the connection at the end of the build (an SSL handshake error that usually means the current IP is not on the Network Access list, or the free cluster is paused), so these ran only against fakes and BSON encoding checks. An earlier probe on the same cluster did show Automated Embedding and `$vectorSearch` working.
+**Tested against a real Atlas cluster (MongoDB 8.0, database `pnc`, 29 Nov 2026)**
+- The scrape-to-database path, including the update path that keeps the brief, the amounts, the change history and the documents (checked by forcing a changed content hash on one tender).
+- Creating the `tender_chunks_vector` index with its `doc_kind` filter. It became queryable about 78 seconds after creation (`--wait-index`).
+- Reading four tenders into Atlas: the gold tender (8 documents, 445 chunks, 23 OCR pages), a consultancy RFP (323 chunks), a GeM bid (80) and a lease notice (6). Every stored chunk is reachable through the meaning search (445, 323, 80 and 6 found). Five more tenders are in the database with their documents not read.
+- The gold brief on Atlas: 103 of 103 facts passed the quote check, and the cost (₹3,567.51 crore), bid security (₹35.68 crore) and RFP fee (₹4.25 lakh) were written onto the tender.
+- The API on a real port: tender cards, `q=` search inside briefs, `value_min`, the document list, the brief in three sizes, the timeline, the calendar file, `401` without a key, `404` for an unknown tender, search, and questions about one tender and about all of them. A second ingest run found every document unchanged and made no new brief.
+- Questions across several tenders found the right tender (lease notice, records bid, consultancy bid security of ₹10,00,000). A question the documents cannot answer ("Who is the Prime Minister of India?") was refused, and a scoped search stayed inside its tender.
+- **Search quality, measured.** 54 questions were made from the gold tender's verified facts, and each was scored on whether the passage holding the answer came back in the top results:
 
-To finish the live check once Atlas is reachable:
-```powershell
-uv run bid-setu-scrape --source nhidcl
-uv run bid-setu-ingest --tender-id 2026_NHIDC_925785_1 --wait-index
-# then POST /api/v1/search for "last date of request for bid document" and expect "vector_search_used": true
-```
-Delete this section once it has been done.
+  | Search | Answer passage in top 10 | In top 12 |
+  |---|---|---|
+  | Keyword only | 57% | 61% |
+  | Meaning only | 81% | 83% |
+  | Both merged by plain rank fusion (the first design) | 78% | 80% |
+  | Meaning-led merge with 3 keyword places (current, 12 passages) | n/a | 83% |
+
+  The merge change is small: it matches the best result (83% in the top 12) where plain rank fusion gave 80%, and it keeps the keyword places for exact terms. The questions that still missed were mostly short-table facts such as the bid security, the EMD and the maintenance period. That is why the notice and the corrigenda are always added for a small scope: the passage with the answer to "What is the bid security amount?" was not in the top 10 of any search mode before that change, and the question now answers ₹35,67,51,000 with a citation to the NIT. This is one tender and 54 questions, so treat the percentages as a guide, not a guarantee.
+
+**Not tested live**
+- Portals other than NHIDCL (the GePNIC adapters are switched off).
+- Importing the calendar file into Google, Outlook and Apple Calendar.
+- A stored brief is not rewritten when the code that renders it changes. The gold brief was made before the five-line Eligibility line was improved, so it keeps the old wording until you run `bid-setu-ingest --tender-id 2026_NHIDC_925785_1 --force` (about $0.8).
 
 ---
 
@@ -519,7 +539,7 @@ Delete this section once it has been done.
 - **OCR is English only** (the Tesseract install here has `eng`). Hindi text in scans is not read. Pages beyond `OCR_MAX_PAGES_PER_DOCUMENT` stay unread and are flagged on the document and in the brief's warnings.
 - **Only the first pages of each corrigendum are read for the brief** (`BRIEF_MAX_CORRIGENDUM_PAGES`), because the date changes are on the first pages. Use Ask to search the rest. A very large RFP is cut to `BRIEF_MAX_INPUT_TOKENS` and the brief says so.
 - **The brief is a reading aid, not the tender.** A quote check proves the words are in the document, not that the model understood them. Open the quote for anything you rely on, and read the portal for the latest dates.
-- **The model sees only the passages it is given.** A question about something the retrieval did not find gets a refusal, not a guess. Rephrase it, or name the tender.
+- **The model sees only the passages it is given:** the 12 that search finds and, for a question about up to 5 tenders, the notice and the latest corrigenda. A question about something search did not find gets a refusal or a partial answer with a "not found" note, not a guess. Search found the answer passage in the top 12 for 83% of the test questions, so rephrase the question or name the tender when an answer looks incomplete.
 - **One portal is live.** NHIDCL works today. The GePNIC portals are registered but switched off, and ingest, briefs and questions will work for them once their scrapers are enabled.
 
 ### Not built yet
@@ -552,7 +572,7 @@ uv run ruff check src tests
 uv run pytest
 ```
 
-- The suite has 303 tests. It builds its own PDFs (text and picture-of-text pages), so the reader, OCR, chunker and ingest pipeline run for real. OCR tests use Tesseract when it is installed and are skipped otherwise.
+- The suite has 316 tests. It builds its own PDFs (text and picture-of-text pages), so the reader, OCR, chunker and ingest pipeline run for real. OCR tests use Tesseract when it is installed and are skipped otherwise.
 - The brief, timeline, calendar, ask and ingest services are tested with in-memory repositories and a scripted model (`tests/fakes.py`). `tests/gold.py` and `tests/gold_docs.py` hold the real gold tender's dates, page text and model replies, including the conflicting dates in corrigendum 2.
 - Tests that need your Atlas cluster or the Bedrock key are not part of `pytest`; see [Verification status](#verification-status).
 - `pyproject.toml` adds `tests/` to the Python path so tests can share `fakes.py`.

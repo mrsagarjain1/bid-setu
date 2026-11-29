@@ -1,7 +1,9 @@
 """Prompts for the tender brief and for questions about tenders (versioned).
 
-Change `PROMPT_VERSION` whenever any text here changes, so stored briefs made with older wording
-are regenerated.
+Change `PROMPT_VERSION` whenever the brief prompts (`CORE_SYSTEM`, `CORRIGENDA_SYSTEM` and what
+`render_document` and the two brief user prompts produce) change, so stored briefs made with older
+wording are regenerated. The ask prompts are not part of a stored brief, so they have their own
+`ASK_PROMPT_VERSION` and changing them never makes a brief stale.
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 PROMPT_VERSION = "2026-11-4"
+ASK_PROMPT_VERSION = "2026-11-6"
 
 EVENT_NAMES = (
     "invitation, queries_deadline, prebid_meeting, authority_reply, bid_doc_request_deadline, "
@@ -141,7 +144,9 @@ earlier one. When a corrigendum changes the answer, give the original and the co
 separate claims and say which one now applies.
 4. Keep numbers, amounts and dates exactly as the passage writes them.
 5. If the question covers several tenders, begin each claim with the tender's name.
-6. Do not add claims the question did not ask for.
+6. Do not add claims the question did not ask for. If the passages answer only part of the question, \
+give the claims you can support and say in not_found_note what is missing; leave not_found_note \
+null when everything asked is answered.
 7. For each quote, prefer words from a full sentence or a labelled line (for example "Bid \
 Security (in Rs) 35,67,51,000") over a loose run of table cells, so the reader can see what the \
 figure is.
@@ -196,13 +201,29 @@ def corrigenda_user_prompt(tender_title: str, documents: str) -> str:
     )
 
 
-def ask_user_prompt(question: str, passages: str) -> str:
-    return f"Question: {question}\n\nPassages:\n\n{passages}\n\nAnswer and return the JSON object."
+SINGLE_TENDER_NOTE = (
+    "All passages are from the same tender, so do not repeat the tender name in the claims.\n\n"
+)
 
 
-def ask_repair_prompt(question: str, passages: str, failed_claims: Sequence[str]) -> str:
-    claims = "\n".join(f"- {claim}" for claim in failed_claims)
+def ask_user_prompt(question: str, passages: str, *, single_tender: bool = False) -> str:
+    note = SINGLE_TENDER_NOTE if single_tender else ""
     return (
-        f"Question: {question}\n\nPassages:\n\n{passages}\n\n"
+        f"Question: {question}\n\n{note}Passages:\n\n{passages}\n\n"
+        "Answer and return the JSON object."
+    )
+
+
+def ask_repair_prompt(
+    question: str,
+    passages: str,
+    failed_claims: Sequence[str],
+    *,
+    single_tender: bool = False,
+) -> str:
+    claims = "\n".join(f"- {claim}" for claim in failed_claims)
+    note = SINGLE_TENDER_NOTE if single_tender else ""
+    return (
+        f"Question: {question}\n\n{note}Passages:\n\n{passages}\n\n"
         f"{ASK_REPAIR_NOTE}\n\nClaims to check:\n{claims}"
     )

@@ -26,7 +26,7 @@ from bid_setu.rag.ask import (
     parse_source_ref,
     tender_label,
 )
-from bid_setu.rag.retrieval import Retriever, fuse_rankings
+from bid_setu.rag.retrieval import Retriever, fuse_rankings, fuse_vector_led
 from fakes import (
     FakeLlm,
     InMemoryChunks,
@@ -47,6 +47,10 @@ RFP_P2 = (
 RFP_P3 = (
     "SECTION-7 DATASHEET. BID Due Date 25.10.2026, up to 1100 Hrs. Last date of Request for BID "
     "Document 25.10.2026, up to 1100 Hrs. Bid Security (in Rs) 35,67,51,000."
+)
+NIT_P1 = (
+    "NOTICE INVITING TENDER. Estimated Cost exclusive of GST (Rs. In Crore) 3567.51. "
+    "Bid Security (in Rs) 35,67,51,000. Completion period 60 months."
 )
 C4_P1 = (
     "CORRIGENDUM NO. 4 dated 18.11.2026. The BID Due Date is extended from 25.11.2026, up to 1100 Hrs "
@@ -89,6 +93,9 @@ class Env:
             pages=[RFP_P1, RFP_P2, RFP_P3],
             order_index=1,
         )
+        self.nit, nit_pages = make_record(
+            self.tender, kind=DocumentKind.NIT, label="NIT", pages=[NIT_P1], order_index=0
+        )
         self.c4, c4_pages = make_record(
             self.tender,
             kind=DocumentKind.CORRIGENDUM,
@@ -104,6 +111,7 @@ class Env:
             pages=["Bid security for the bridge is Rs 2,50,00,000 and the work has 30 months."],
         )
         for record, pages, tender in (
+            (self.nit, nit_pages, self.tender),
             (self.rfp, rfp_pages, self.tender),
             (self.c4, c4_pages, self.tender),
             (self.bridge, bridge_pages, self.other),
@@ -214,6 +222,57 @@ async def test_retriever_stays_inside_the_requested_tenders():
     assert {h.tender_id for h in result.hits} == {env.other.id}
 
 
+def test_the_meaning_search_leads_and_the_keyword_search_keeps_reserved_places():
+    vector = [_hit(c) for c in "abcdef"]
+    text = [_hit(c) for c in "xyazw"]
+    merged = fuse_vector_led(vector, text, limit=5, keyword_slots=2)
+    assert [h.id for h in merged] == ["a", "b", "c", "x", "y"]  # 3 meaning + 2 keyword places
+
+
+def test_keyword_places_go_to_meaning_hits_when_the_keyword_search_has_nothing_new():
+    vector = [_hit(c) for c in "abcdef"]
+    assert [h.id for h in fuse_vector_led(vector, [_hit("a")], limit=5, keyword_slots=2)] == list(
+        "abcde"
+    )
+    assert [h.id for h in fuse_vector_led(vector, [], limit=5, keyword_slots=2)] == list("abcde")
+    assert [h.id for h in fuse_vector_led(vector, [_hit("x")], limit=5, keyword_slots=0)] == list(
+        "abcde"
+    )
+
+
+def test_the_merge_never_repeats_a_passage_or_exceeds_the_limit():
+    vector = [_hit(c) for c in "abcd"]
+    text = [_hit(c) for c in "dcxy"]  # d and c are also meaning hits
+    merged = fuse_vector_led(vector, text, limit=4, keyword_slots=2)
+    ids = [h.id for h in merged]
+    # d and c are ranked by both searches, so they take the reserved places
+    assert ids == ["a", "b", "d", "c"] and len(set(ids)) == len(ids) <= 4
+    assert len(fuse_vector_led(vector, text, limit=2, keyword_slots=9)) <= 2
+
+
+def test_places_the_meaning_search_cannot_fill_go_to_the_keyword_search():
+    # for example while Atlas has not finished embedding new chunks
+    keyword = [_hit("x"), _hit("y"), _hit("z")]
+    assert [h.id for h in fuse_vector_led([], keyword, limit=3, keyword_slots=1)] == ["x", "y", "z"]
+    two = fuse_vector_led([_hit("a"), _hit("b")], keyword, limit=5, keyword_slots=1)
+    assert [h.id for h in two] == ["a", "b", "x", "y", "z"]
+
+
+async def test_retriever_puts_meaning_hits_first_then_reserved_keyword_hits():
+    class Stub(InMemoryChunks):
+        async def vector_search(self, query, tender_ids, limit, num_candidates):
+            return [_hit(c) for c in "abcdefghij"]
+
+        async def text_search(self, query, tender_ids, limit):
+            return [_hit(c) for c in "xyz"]
+
+    settings = _settings(retrieval_top_k=6, retrieval_keyword_slots=2)
+    result = await Retriever(Stub(), settings).search("anything here", None)  # type: ignore[arg-type]
+    assert [h.id for h in result.hits] == ["a", "b", "c", "d", "x", "y"]
+    assert all(h.score > 0 for h in result.hits)  # the fused score is kept for display
+    assert result.vector_used and result.text_used
+
+
 # ----------------------------------------------------------------------------- asking
 
 
@@ -239,6 +298,54 @@ async def test_an_answer_carries_a_verified_quote_with_its_document_and_page():
     assert answer.claims[0].needs_check is False
     assert any(p.cited for p in answer.passages) and answer.model == "fake-kimi"
     assert env.llm.calls[0]["effort"] == "low"
+
+
+async def test_the_model_is_told_when_every_passage_is_from_one_tender():
+    env = Env(FakeLlm({"ask": [_answer([], found=False, note="n")] * 2}))
+    await env.service.ask("zzzz qqqq", env.scope())
+    assert "do not repeat the tender name" in env.llm.calls[0]["user"]
+    # passages from two tenders: the model must say which tender each claim is about
+    await env.service.ask("bid security", None)
+    assert "do not repeat the tender name" not in env.llm.calls[1]["user"]
+
+
+def test_ask_prompts_have_their_own_version_so_a_brief_is_not_made_stale_by_them():
+    from bid_setu.llm.prompts import ASK_PROMPT_VERSION, PROMPT_VERSION
+
+    assert ASK_PROMPT_VERSION != PROMPT_VERSION
+
+
+async def test_the_notice_of_a_tender_is_always_given_to_the_model():
+    # the figures in the NIT are what questions about cost and bid security need, and search can miss it
+    env = Env(FakeLlm({"ask": [_answer([], found=False, note="Not in the passages.")]}))
+    await env.service.ask("Who is the project manager?", env.scope())  # matches no passage words
+    prompt = env.llm.calls[0]["user"]
+    assert "Bid Security (in Rs) 35,67,51,000" in prompt and "[nit]" in prompt
+
+
+async def test_only_the_latest_corrigenda_of_a_tender_are_added_to_the_passages():
+    env = Env(FakeLlm({"ask": [_answer([], found=False, note="Not in the passages.")]}))
+    for number in range(5, 17):  # corrigenda 5 to 16, on top of the existing number 4
+        record, pages = make_record(
+            env.tender,
+            kind=DocumentKind.CORRIGENDUM,
+            label=f"Corrigendum No. {number}",
+            pages=[f"CORRIGENDUM NO. {number} dated 20.11.2026. Extension number {number}."],
+            order_index=20 + number,
+            corrigendum_no=number,
+        )
+        env.documents.items[record.id] = record
+        env.pages.add(pages)
+        for chunk in build_chunks(
+            env.tender, record, pages, max_words=500, overlap_words=100, batch_id="b"
+        ):
+            env.chunks.items[chunk.id] = chunk
+    await env.service.ask("zzzz qqqq", env.scope())  # no word matches: only the always-given ones
+    prompt = env.llm.calls[0]["user"]
+    # the latest eight corrigenda are given, which are 9 to 16
+    assert "Corrigendum No. 16" in prompt and "Corrigendum No. 9" in prompt
+    assert "Corrigendum No. 8 " not in prompt and "Corrigendum No. 4 " not in prompt
+    assert prompt.count("[corrigendum]") == 8
 
 
 async def test_corrigenda_of_a_single_tender_are_always_given_to_the_model():
@@ -561,6 +668,84 @@ def test_claim_checks_compare_numbers_and_dates_with_the_quote_after_unit_change
         claim_support_issues("Under clause 2.12 in 2026 the bid is as stated.", ["clause text"])
         == []
     )
+
+
+def test_ids_in_a_claim_are_names_not_figures_to_check():
+    from bid_setu.rag.ask import without_identifiers
+
+    text = (
+        "Tender 2026_NHIDC_925785_1 builds the tunnel on NH-244 (GEM/2026/B/8184580), 3 tubes, Rs35"
+    )
+    cleaned = without_identifiers(text)
+    for digits in ("925785", "244", "8184580", "2026"):
+        assert digits not in cleaned
+    assert "3 tubes" in cleaned and "Rs35" in cleaned  # plain numbers are kept
+    assert cleaned.split() == [
+        "Tender",
+        "builds",
+        "the",
+        "tunnel",
+        "on",
+        "(",
+        "),",
+        "3",
+        "tubes,",
+        "Rs35",
+    ]
+    # a real figure next to an id is still checked
+    issues = claim_support_issues(
+        "Tender 2026_NHIDC_925785_1 on NH-244 has a bid security of Rs 45,00,000.",
+        ["Bid Security (in Rs) 35,67,51,000"],
+    )
+    assert issues == ["The figure 4,500,000 is not in the quoted words."]
+    assert (
+        claim_support_issues(
+            "Tender 2026_NHIDC_925785_1 is a tunnel project.", ["Twin Tube Tunnel"]
+        )
+        == []
+    )
+
+
+async def test_a_partly_answered_question_says_what_is_missing():
+    def reply(call):
+        ref = _passage_ref(call, "Bid Security (in Rs)")
+        return _answer(
+            [
+                {
+                    "text": "The bid security is Rs 35,67,51,000.",
+                    "evidence": [ev(ref, "Bid Security (in Rs) 35,67,51,000")],
+                }
+            ],
+            note="The passages do not give the date of the site visit.",
+        )
+
+    env = Env(FakeLlm({"ask": [_by_prompt(reply)]}))
+    answer = await env.service.ask("bid security and the site visit date", env.scope())
+    assert answer.found is True
+    assert answer.not_found_note == "The passages do not give the date of the site visit."
+    assert answer.answer_markdown.endswith(
+        "_Not found in the documents: The passages do not give the date of the site visit._"
+    )
+
+
+async def test_empty_or_placeholder_notes_are_not_shown_with_a_complete_answer():
+    for note in (None, "", "null", "None.", "N/A"):
+
+        def reply(call, note=note):
+            ref = _passage_ref(call, "Bid Security (in Rs)")
+            return _answer(
+                [
+                    {
+                        "text": "The bid security is Rs 35,67,51,000.",
+                        "evidence": [ev(ref, "Bid Security (in Rs) 35,67,51,000")],
+                    }
+                ],
+                note=note,
+            )
+
+        env = Env(FakeLlm({"ask": [_by_prompt(reply)]}))
+        answer = await env.service.ask("bid security", env.scope())
+        assert answer.not_found_note is None and "Not found" not in answer.answer_markdown
 
 
 def test_tender_label_is_short_and_starts_with_the_portal_id():

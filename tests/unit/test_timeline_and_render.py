@@ -218,7 +218,37 @@ def test_five_line_brief_of_the_gold_tender():
     assert "10 Dec 2026, 11:00 IST" in lines[3]
     assert "extended 3 times, 46 days later in all" in lines[3]
     assert "pre-bid meeting 15 Oct 2026, 15:00 IST" in lines[3]
-    assert lines[4].startswith("Eligibility: Technical capacity; Net worth; Joint venture")
+    assert lines[4] == "Eligibility: Technical capacity ₹1,000 cr; Net worth; Joint venture"
+
+
+def test_the_eligibility_line_leads_with_capacity_rules_and_shows_their_amounts():
+    from bid_setu.brief.render import eligibility_highlights
+    from bid_setu.domain.brief import EligibilityItem
+
+    def item(kind, title, amount=None):
+        return EligibilityItem(kind=kind, title=title, text="x", amount_inr=amount, source=source())
+
+    items = [
+        item("other", "Class-III digital signature"),
+        item("registration", "Land-border registration"),
+        item("joint_venture", "Maximum JV members"),
+        item("technical_capacity", "Threshold technical capacity", 10_000_000_000),
+        item("financial_capacity", "Minimum net worth", 3_567_500_000),
+        item("financial_capacity", "Minimum turnover", 7_135_000_000),
+    ]
+    assert eligibility_highlights(items) == [
+        "Threshold technical capacity ₹1,000 cr",
+        "Minimum net worth ₹356.75 cr",
+        "Maximum JV members",
+    ]
+    assert eligibility_highlights([]) == []
+    assert eligibility_highlights(items[:1]) == ["Class-III digital signature"]
+    line = render_five_line(
+        make_tender(), TenderFacts(eligibility=items), build_timeline(TenderFacts(), [])
+    )
+    assert line.endswith(
+        "Eligibility: Threshold technical capacity ₹1,000 cr; Minimum net worth ₹356.75 cr; Maximum JV members"
+    )
 
 
 def test_five_line_asks_the_reader_to_check_the_portal_when_dates_disagree():

@@ -1,8 +1,13 @@
-"""Hybrid retrieval over tender chunks: Atlas vector search and MongoDB text search, fused by RRF.
+"""Hybrid retrieval over tender chunks: Atlas vector search and MongoDB text search.
 
 The two searches run at the same time. Meaning-based search finds passages that say the same thing
-in other words; keyword search finds exact terms, clause numbers and amounts. Reciprocal rank
-fusion merges the two lists without having to compare their different scores.
+in other words; keyword search finds exact terms, clause numbers and amounts.
+
+On the real gold tender (54 questions made from its verified facts) the meaning search had the
+answer in its top 10 for 81% of the questions and the keyword search for 57%, and plain rank fusion
+(78%) did worse than the meaning search alone, because weak keyword hits pushed good meaning hits
+out of the list. So the meaning search leads and the keyword search keeps a few reserved places,
+which still lets an exact term the meaning search misses reach the model.
 """
 
 from __future__ import annotations
@@ -35,6 +40,30 @@ class RetrievalResult:
     text_used: bool
     vector_error: str | None = None
     text_error: str | None = None
+
+
+def fuse_vector_led(
+    vector: Sequence[ChunkHit],
+    text: Sequence[ChunkHit],
+    *,
+    limit: int,
+    keyword_slots: int,
+) -> list[ChunkHit]:
+    """The best `limit` hits: meaning search first, its last places given to the keyword search.
+
+    The reserved places go to the best keyword hits that are not already in the meaning search's
+    own places, so a passage that both searches rank is promoted. Places the meaning search cannot
+    fill (it found few passages, or its embeddings are not ready yet) also go to keyword hits, and
+    when the keyword search has fewer to offer, more meaning hits fill the places.
+    """
+    slots = max(0, min(keyword_slots, limit))
+    lead = list(vector[: limit - slots])
+    taken = {hit.id for hit in lead}
+    extras = [hit for hit in text if hit.id not in taken][: limit - len(lead)]
+    taken.update(hit.id for hit in extras)
+    fill = [hit for hit in vector[limit - slots :] if hit.id not in taken]
+    fill = fill[: limit - len(lead) - len(extras)]
+    return [*lead, *fill, *extras]
 
 
 def fuse_rankings(
@@ -105,5 +134,16 @@ class Retriever:
 
         if not result.vector_used and not result.text_used:
             raise ServiceUnavailableError("Search is not available right now. Try again shortly.")
-        result.hits = fuse_rankings(rankings, limit=limit)
+        # RRF scores are kept for display; the order comes from the meaning-led merge.
+        scores = {h.id: h.score for h in fuse_rankings(rankings, limit=pool * 2)}
+        if result.vector_used and result.text_used:
+            ordered = fuse_vector_led(
+                vector,  # type: ignore[arg-type]
+                text,  # type: ignore[arg-type]
+                limit=limit,
+                keyword_slots=self._settings.retrieval_keyword_slots,
+            )
+        else:
+            ordered = list(rankings[0])[:limit]
+        result.hits = [h.model_copy(update={"score": scores.get(h.id, 0.0)}) for h in ordered]
         return result

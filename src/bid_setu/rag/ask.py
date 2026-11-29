@@ -48,8 +48,10 @@ from bid_setu.rag.retrieval import Retriever
 
 logger = logging.getLogger(__name__)
 
-MAX_SCOPE_FOR_CORRIGENDA = 5
+MAX_SCOPE_FOR_ANCHORS = 5
 MAX_CORRIGENDA_PER_TENDER = 8
+NOTICE_CHUNKS = 2
+MAX_ANCHOR_CHUNKS = 16
 ASK_MAX_OUTPUT_TOKENS = 8_000
 MAX_CLAIMS = 12
 MIN_QUESTION_CHARS = 3
@@ -62,6 +64,24 @@ _REFERENCE = re.compile(
     re.IGNORECASE,
 )
 _SOURCE_NUMBER = re.compile(r"(\d+)")
+_WORD = re.compile(r"[\w/\-]+")
+_EMPTY_NOTES = frozenset({"", "none", "null", "n/a", "na", "-", "no", "nothing"})
+
+
+def without_identifiers(text: str) -> str:
+    """Blank out ids such as NH-244, 2026_NHIDC_925785_1 or GEM/2026/B/8184580.
+
+    The digits in an id are a name, not a figure to compare with the quote. A word counts as an id
+    when it joins letters and digits with a hyphen, underscore or slash.
+    """
+
+    def blank(match: re.Match[str]) -> str:
+        word = match.group(0)
+        has_joiner = any(ch in word.strip("-/") for ch in "-_/")
+        is_id = has_joiner and any(c.isalpha() for c in word) and any(c.isdigit() for c in word)
+        return " " if is_id else word
+
+    return _WORD.sub(blank, text)
 
 
 # --------------------------------------------------------------------------- model reply shape
@@ -140,7 +160,7 @@ def claim_support_issues(claim_text: str, quotes: list[str]) -> list[str]:
     for hour, minute in sorted(times_in(claim_text) - times_in(quote_text)):
         issues.append(f"The time {hour:02d}:{minute:02d} is not in the quoted words.")
 
-    stripped = without_times(_REFERENCE.sub(" ", claim_text))
+    stripped = without_times(_REFERENCE.sub(" ", without_identifiers(claim_text)))
     seen: set[Decimal] = set()
     for number in numbers_in(stripped):
         is_year = number == number.to_integral_value() and 1900 <= number <= 2100
@@ -237,21 +257,29 @@ class AskService:
             )
         return cleaned
 
-    async def _corrigendum_chunks(self, scope: list[Tender]) -> list[ChunkHit]:
-        """The opening passage of each corrigendum of a small scope, so changes are never missed."""
-        if not scope or len(scope) > MAX_SCOPE_FOR_CORRIGENDA:
+    async def _anchor_chunks(self, scope: list[Tender]) -> list[ChunkHit]:
+        """Passages given with every question about a small scope: the notice and the corrigenda.
+
+        Search can miss the notice (NIT), where the cost, the bid security and the dates are stated
+        in a short table, and a corrigendum changes what the RFP says, so both are always included
+        for a question about one or a few tenders.
+        """
+        if not scope or len(scope) > MAX_SCOPE_FOR_ANCHORS:
             return []
         listings = await asyncio.gather(*(self._documents.list_for_tender(t.id) for t in scope))
-        doc_ids: list[str] = []
+        notice_ids: list[str] = []
+        corrigendum_ids: list[str] = []
         for records in listings:
-            corrigenda = [
-                r
-                for r in records
-                if r.kind == DocumentKind.CORRIGENDUM and r.status == DocumentStatus.CHUNKED
-            ]
+            read = [r for r in records if r.status == DocumentStatus.CHUNKED]
+            notice_ids.extend(r.id for r in read if r.kind == DocumentKind.NIT)
+            corrigenda = [r for r in read if r.kind == DocumentKind.CORRIGENDUM]
             corrigenda.sort(key=lambda r: (r.corrigendum_no or 0, r.order_index))
-            doc_ids.extend(r.id for r in corrigenda[-MAX_CORRIGENDA_PER_TENDER:])
-        return await self._chunks.first_chunks(doc_ids, per_document=1)
+            corrigendum_ids.extend(r.id for r in corrigenda[-MAX_CORRIGENDA_PER_TENDER:])
+        notices, corrigenda_chunks = await asyncio.gather(
+            self._chunks.first_chunks(notice_ids, per_document=NOTICE_CHUNKS),
+            self._chunks.first_chunks(corrigendum_ids, per_document=1),
+        )
+        return [*notices, *corrigenda_chunks][:MAX_ANCHOR_CHUNKS]
 
     async def _labels_for(self, tender_ids: set[str], known: list[Tender]) -> dict[str, str]:
         labels = {t.id: tender_label(t) for t in known}
@@ -318,7 +346,7 @@ class AskService:
 
         retrieved, extra = await asyncio.gather(
             self._retriever.search(cleaned, [t.id for t in scope] or None),
-            self._corrigendum_chunks(scope),
+            self._anchor_chunks(scope),
         )
         hits = list(retrieved.hits)
         seen = {hit.id for hit in hits}
@@ -344,11 +372,12 @@ class AskService:
         ]
         context = _Context(passages=passages)
         prompt_text = self._passages_text(passages)
+        single_tender = len({p.tender_id for p in passages}) == 1
 
         usage = LlmUsage()
         first = await self._llm.complete_json(
             system=ASK_SYSTEM,
-            user=ask_user_prompt(cleaned, prompt_text),
+            user=ask_user_prompt(cleaned, prompt_text, single_tender=single_tender),
             schema=RawAskReply,
             effort=self._settings.llm_reasoning_effort,
             max_output_tokens=ASK_MAX_OUTPUT_TOKENS,
@@ -362,7 +391,9 @@ class AskService:
             try:
                 repair = await self._llm.complete_json(
                     system=ASK_SYSTEM,
-                    user=ask_repair_prompt(cleaned, prompt_text, [c.text for c in failed]),
+                    user=ask_repair_prompt(
+                        cleaned, prompt_text, [c.text for c in failed], single_tender=single_tender
+                    ),
                     schema=RawAskReply,
                     effort=self._settings.llm_reasoning_effort,
                     max_output_tokens=ASK_MAX_OUTPUT_TOKENS,
@@ -540,11 +571,18 @@ class AskService:
             passage.cited = passage.ref in cited_refs
 
         found = bool(claims)
-        note = None if found else self._not_found_note(reply, dropped)
+        if found:
+            note = self._partial_note(reply)
+            markdown = self._markdown(claims)
+            if note:
+                markdown += f"\n\n_Not found in the documents: {note}_"
+        else:
+            note = self._not_found_note(reply, dropped)
+            markdown = note or ""
         return AskAnswer(
             question=question,
             found=found,
-            answer_markdown=self._markdown(claims) if found else (note or ""),
+            answer_markdown=markdown,
             claims=claims,
             citations=citations,
             not_found_note=note,
@@ -563,6 +601,12 @@ class AskService:
         if match.page is not None and not passage.page_start <= match.page <= passage.page_end:
             return "ok_page_corrected"
         return "ok"
+
+    @staticmethod
+    def _partial_note(reply: RawAskReply) -> str | None:
+        """What the model says it could not find, when it answered only part of the question."""
+        note = (reply.not_found_note or "").strip()
+        return None if note.casefold().rstrip(".") in _EMPTY_NOTES else note
 
     @staticmethod
     def _not_found_note(reply: RawAskReply, dropped: int) -> str:
