@@ -1,6 +1,6 @@
 """Unit tests for fail-closed CAPTCHA and maintenance page detection."""
 
-from pnc_bidding.scraper.http import detect_portal_block
+from bid_setu.scraper.http import detect_portal_block
 
 
 def test_detects_nic_maintenance_page():

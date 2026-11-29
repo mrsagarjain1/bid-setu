@@ -3,17 +3,19 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "pnc-bidding-ai"
+name = "bid-setu"
 version = "0.1.0"
-description = "Async government road-construction tender scraper and FastAPI backend with MongoDB storage, ready for LangChain integration."
+description = "Async government road-construction tender scraper and FastAPI backend that reads tender documents (OCR included) and gives a verified brief, corrigendum timeline, deadline calendar and cited answers."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "certifi>=2024.8.30",
     "fastapi>=0.165.0",
+    "openai>=3.60.0",
     "primp>=2.0.1",
     "pydantic-settings>=2.16.3",
     "pymongo>=4.20.2",
+    "pymupdf>=2.2",
     "python-dotenv>=1.2.4",
     "selectolax>=1.0.2",
     "tenacity>=9.2.1",
@@ -21,8 +23,9 @@ dependencies = [
 ]
 
 [project.scripts]
-pnc-api = "pnc_bidding.cli:run_api"
-pnc-scrape = "pnc_bidding.cli:run_scrape"
+bid-setu-api = "bid_setu.cli:run_api"
+bid-setu-scrape = "bid_setu.cli:run_scrape"
+bid-setu-ingest = "bid_setu.cli:run_ingest"
 
 [dependency-groups]
 dev = [
@@ -33,12 +36,13 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/pnc_bidding"]
+packages = ["src/bid_setu"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-ra -q"
 
 [tool.ruff]
@@ -49,3 +53,6 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
 ignore = ["B008", "E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ASYNC240"]  # tests may use blocking file calls

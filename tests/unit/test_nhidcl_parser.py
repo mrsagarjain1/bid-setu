@@ -3,13 +3,13 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pnc_bidding.domain.models import DocumentKind, TenderStatus
-from pnc_bidding.scraper.sources.nhidcl.parser import (
+from bid_setu.domain.models import DocumentKind, TenderStatus
+from bid_setu.scraper.sources.nhidcl.parser import (
     parse_ist_datetime,
     parse_nhidcl_detail,
     parse_nhidcl_listing,
 )
-from pnc_bidding.scraper.sources.nhidcl.scraper import build_nhidcl_tender
+from bid_setu.scraper.sources.nhidcl.scraper import build_nhidcl_tender
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 

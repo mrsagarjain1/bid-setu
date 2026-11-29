@@ -10,17 +10,17 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
-from pnc_bidding.api.deps import (
+from bid_setu.api.deps import (
     get_app_settings,
     get_db_manager,
     get_scrape_service,
     get_tender_service,
 )
-from pnc_bidding.app import create_app
-from pnc_bidding.core.config import Settings
-from pnc_bidding.db.repositories.tenders import TenderQuery
-from pnc_bidding.domain.classifier import SUBCATEGORY_CATALOG, get_subcategory_label
-from pnc_bidding.domain.models import (
+from bid_setu.app import create_app
+from bid_setu.core.config import Settings
+from bid_setu.db.repositories.tenders import TenderQuery
+from bid_setu.domain.classifier import SUBCATEGORY_CATALOG, get_subcategory_label
+from bid_setu.domain.models import (
     ScrapeRun,
     ScrapeRunStatus,
     SourceId,
@@ -28,10 +28,10 @@ from pnc_bidding.domain.models import (
     TenderStatus,
     compute_tender_status,
 )
-from pnc_bidding.scraper.registry import ScraperRegistry
-from pnc_bidding.scraper.sources.nhidcl.parser import parse_nhidcl_detail, parse_nhidcl_listing
-from pnc_bidding.scraper.sources.nhidcl.scraper import build_nhidcl_tender
-from pnc_bidding.services.tender_service import TenderService
+from bid_setu.scraper.registry import ScraperRegistry
+from bid_setu.scraper.sources.nhidcl.parser import parse_nhidcl_detail, parse_nhidcl_listing
+from bid_setu.scraper.sources.nhidcl.scraper import build_nhidcl_tender
+from bid_setu.services.tender_service import TenderService
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 

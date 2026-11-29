@@ -2,8 +2,8 @@
 
 from datetime import UTC, datetime
 
-from pnc_bidding.domain.classifier import build_text_for_ai, classify_tender
-from pnc_bidding.domain.models import DocumentKind, TenderDocument
+from bid_setu.domain.classifier import build_text_for_ai, classify_tender
+from bid_setu.domain.models import DocumentKind, TenderDocument
 
 
 def test_classifies_highway_consultancy_tender():
