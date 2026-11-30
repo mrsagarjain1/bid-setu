@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-PROMPT_VERSION = "2026-11-4"
+PROMPT_VERSION = "2026-11-7"
 ASK_PROMPT_VERSION = "2026-11-6"
 
 EVENT_NAMES = (
@@ -102,6 +102,15 @@ old_at is the date that the corrigendum itself says is being replaced, and new_a
 date. Take both from the corrigendum text. If it states only the new date, old_at is null. Never \
 fill old_at from your own idea of the earlier documents.
 
+Each date of a change gets a quote of its own. source is the one line or sentence that states \
+new_at, copied exactly. old_source is the one line or sentence that states old_at, copied \
+exactly from the same page, and it is null when old_at is null. A table often puts the old and \
+the new value in two columns, so in the page text they are far apart: then give the new line as \
+source and the old line as old_source, for example source "Bid Due Date: 30.11.2026 (1500 Hrs.)" \
+and old_source "Bid Due Date: 21.10.2026 (1500 Hrs.)". Never join two lines that are not next to \
+each other into one quote. When one sentence states both dates, use that sentence for source and \
+for old_source. A short line is fine here, even under 5 words.
+
 Return one JSON object:
 {{
   "corrigenda": [{{
@@ -111,7 +120,7 @@ Return one JSON object:
     "unreadable": false,
     "changes": [{{"field": "<one of: {EVENT_NAMES}>", "label": "name as in the document", \
 "old_at": "ISO date or null", "new_at": "ISO date or null", \
-"summary": "one short sentence", "source": SRC}}],
+"summary": "one short sentence", "source": SRC, "old_source": SRC or null}}],
     "other_changes": [{{"summary": "one short sentence on a change that is not a date, for \
 example revised eligibility, a changed form, a changed amount", "source": SRC}}]
   }}]

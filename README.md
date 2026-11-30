@@ -46,7 +46,7 @@ A language model reads long documents and can misread or invent. bid-setu does n
 
 1. **Every fact has a source**: the document, the PDF page and the exact words. The model must return them with the fact.
 2. **The quote is looked up in the stored text of that page.** If the quote is on a neighbouring page, the page is corrected. If it cannot be found, the fact is dropped from the brief and from answers.
-3. **The number or date must be inside its quote.** An amount of ₹35,67,51,000 is accepted only when those digits (or the same value in thousands, lakh or crore) appear in the quoted words. A date and a clock time are checked the same way.
+3. **The number or date must be inside its quote.** An amount of ₹35,67,51,000 is accepted only when those digits (or the same value in thousands, lakh or crore) appear in the quoted words. A date and a clock time are checked the same way. A corrigendum that changes a date is checked twice: the new date against its own quote, and the old date against a quote of its own (corrigenda often set the old and the new value in two table columns, far apart in the page text, so one quote cannot hold both). An old date that no quote shows is left out, and the change keeps its checked new date. A quote that joins lines which are not next to each other on the page is still rejected.
 4. **The timeline is computed by code, not by the model.** The model only reads dates out of each document. Applying corrigenda in order, counting extensions, and spotting a corrigendum that quotes a different "current" date than the earlier documents are plain, repeatable code. Numbered corrigenda are applied by their number, so a letter whose issue date could not be read does not bring back an old date. A letter with no number is placed by its issue date; one with neither goes last, and any date mismatch it causes is flagged as a conflict.
 5. **The brief text is written by code from verified facts.** No unchecked model prose reaches the five-line or one-page brief.
 6. **Figures that contradict each other are not trusted.** If the bid security is a tiny or impossible share of the stated cost (outside 0.05% to 10%), the cost is marked unconfirmed and is not shown or written onto the card.
@@ -411,7 +411,7 @@ The new card fields are `amounts_from_documents`, `changed`, `change_note`, `ai_
 |---|---|
 | `five_line` | `five_line`, `generated_at`, `model`, `facts_total`, `facts_verified` |
 | `one_page` | the above plus `one_page_markdown`, `watch_outs`, `timeline` |
-| `full` | the above plus `full_markdown` (one page and the corrigenda section), `facts` (cost, bid security, fee, periods, key dates, eligibility, terms, forms, notable items), `corrigenda` and `documents` |
+| `full` | the above plus `full_markdown` (one page and the corrigenda section; a corrigendum change whose quote was not found on its page is named in a **Check** line and not shown), `facts` (cost, bid security, fee, periods, key dates, eligibility, terms, forms, notable items), `corrigenda` and `documents` |
 
 Each fact has a `source` with `doc_label`, `page`, `quote`, `url`, `verified`, `verification` and `from_ocr`.
 

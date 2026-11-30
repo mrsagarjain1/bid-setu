@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from bid_setu.brief.schemas import (
     RawAmount,
+    RawChange,
     RawCore,
     RawCorrigenda,
     RawNumber,
@@ -209,8 +210,37 @@ def _parse_day(value: str | None) -> date | None:
     return moment.astimezone(IST).date()
 
 
+def _checked_old_date(
+    change: RawChange,
+    corrigendum_doc: str,
+    old_at: datetime,
+    old_time: bool,
+    verifier: SourceVerifier,
+) -> datetime | None:
+    """The old date of a change if a quote shows it, otherwise None.
+
+    A table keeps the old and the new value in separate blocks, so the old date has a quote of its
+    own (`old_source`). When the model gives none, the quote of the new date is tried, because one
+    sentence can state both. An old date that no quote shows is not trusted, and the change keeps
+    only its checked new date.
+    """
+    own = change.old_source
+    quote = own if own is not None and own.quote.strip() else change.source
+    shown = verifier.check(
+        quote.doc or change.source.doc or corrigendum_doc,
+        quote.page,
+        quote.quote,
+        dates=[(old_at, old_time)],
+    )
+    return old_at if shown.verified else None
+
+
 def build_corrigenda(raw: RawCorrigenda, verifier: SourceVerifier) -> list[CorrigendumFact]:
-    """Verify and convert the corrigenda extraction into CorrigendumFact items."""
+    """Verify and convert the corrigenda extraction into CorrigendumFact items.
+
+    The new date is checked against the quote of the change. The old date is checked against its
+    own quote, so a corrigendum that sets the two in separate table columns can still pass.
+    """
     result: list[CorrigendumFact] = []
     for item in raw.corrigenda:
         document = verifier.document(item.doc)
@@ -221,13 +251,22 @@ def build_corrigenda(raw: RawCorrigenda, verifier: SourceVerifier) -> list[Corri
         for change in item.changes:
             old_at, old_time = parse_moment(change.old_at)
             new_at, new_time = parse_moment(change.new_at)
-            dates = [(d, t) for d, t in ((old_at, old_time), (new_at, new_time)) if d is not None]
-            source = verifier.check(
-                change.source.doc or item.doc,
-                change.source.page,
-                change.source.quote,
-                dates=dates,
-            )
+            if new_at is not None:
+                source = verifier.check(
+                    change.source.doc or item.doc,
+                    change.source.page,
+                    change.source.quote,
+                    dates=[(new_at, new_time)],
+                )
+                if old_at is not None:
+                    old_at = _checked_old_date(change, item.doc, old_at, old_time, verifier)
+            else:
+                source = verifier.check(
+                    change.source.doc or item.doc,
+                    change.source.page,
+                    change.source.quote,
+                    dates=[(old_at, old_time)] if old_at is not None else [],
+                )
             event = normalize_event(change.field)
             changes.append(
                 CorrigendumChange(

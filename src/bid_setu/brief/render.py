@@ -373,8 +373,25 @@ def render_one_page(
     return "\n".join(out).rstrip() + "\n"
 
 
+def _left_out(item: CorrigendumFact) -> tuple[str, FactSource | None]:
+    """What of one corrigendum failed the quote check: the names, and a source to open."""
+    missed_changes = [c for c in item.changes if not c.source.verified]
+    missed_notes = [n for n in item.notes if not n.source.verified]
+    names = [c.label for c in missed_changes]
+    if missed_notes:
+        count = len(missed_notes)
+        names.append(f"{count} other change{'' if count == 1 else 's'}")
+    sources = [c.source for c in missed_changes] + [n.source for n in missed_notes]
+    return ", ".join(names), (sources[0] if sources else None)
+
+
 def render_corrigenda(corrigenda: list[CorrigendumFact]) -> str:
-    """What each corrigendum changed, in Markdown (for the deeper view)."""
+    """What each corrigendum changed, in Markdown (for the deeper view).
+
+    Only changes whose quote was found on the page are listed, like everywhere else in the brief.
+    A change that failed the check is named in a line of its own, with a link to the page, so the
+    reader knows to read the corrigendum itself.
+    """
     if not corrigenda:
         return ""
     out: list[str] = ["## Corrigenda", ""]
@@ -385,6 +402,8 @@ def render_corrigenda(corrigenda: list[CorrigendumFact]) -> str:
         if item.unreadable:
             out.append("This document could not be read reliably. Check it on the portal.")
         for change in item.changes:
+            if not change.source.verified:
+                continue
             new = format_ist(change.new_at, has_time=change.has_time)
             old = (
                 f" (was {format_ist(change.old_at, has_time=change.has_time)})"
@@ -393,7 +412,17 @@ def render_corrigenda(corrigenda: list[CorrigendumFact]) -> str:
             )
             out.append(f"- {change.label}: {new}{old} _({cite(change.source)})_")
         for note in item.notes:
+            if not note.source.verified:
+                continue
             out.append(f"- {note.summary} _({cite(note.source)})_")
+        left_out, where = _left_out(item)
+        if left_out:
+            reference = cite(where) if where is not None and where.doc_label else ""
+            link = f" _({reference})_" if reference else ""
+            out.append(
+                f"- **Check:** not shown, because the quote was not found on the page: "
+                f"{left_out}. Read the corrigendum itself.{link}"
+            )
         out.append("")
     return "\n".join(out).rstrip() + "\n"
 

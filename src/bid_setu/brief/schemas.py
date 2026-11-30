@@ -168,6 +168,9 @@ class RawChange(_Loose):
     new_at: str | None = None
     summary: str = ""
     source: RawSource
+    old_source: RawSource | None = None
+    """The line that states old_at. A table keeps the old and the new value in different blocks, so
+    the quote of new_at (`source`) often cannot hold both."""
 
 
 class RawNote(_Loose):

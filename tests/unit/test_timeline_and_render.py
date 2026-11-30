@@ -22,7 +22,7 @@ from bid_setu.brief.watchouts import (
     build_watch_outs,
     portal_timeline,
 )
-from bid_setu.domain.brief import CorrigendumFact, DateEvent, TenderFacts
+from bid_setu.domain.brief import CorrigendumFact, CorrigendumNote, DateEvent, TenderFacts
 from fakes import make_tender
 from gold import change, gold_corrigenda, gold_facts, gold_key_dates, ist, key_date, source
 
@@ -334,6 +334,42 @@ def test_corrigenda_section_lists_each_change():
     assert "### Corrigendum 4, issued 18 Nov 2026" in text
     assert "- Bid Due: 10 Dec 2026, 11:00 IST (was 25 Nov 2026, 11:00 IST)" in text
     assert render_corrigenda([]) == ""
+    assert "Check" not in text  # every quote passed, so nothing is flagged
+
+
+def test_corrigenda_section_does_not_show_a_change_whose_quote_failed_the_check():
+    corrigenda = gold_corrigenda()
+    corrigenda[1].changes[0].source = source(1, "Corrigendum No. 2", verified=False)
+    text = render_corrigenda(corrigenda)
+
+    # The unchecked date is not shown, but the checked changes of the same corrigendum are.
+    assert "- Bid Due: 10 Nov 2026, 11:00 IST" not in text
+    assert "- Technical Opening: 11 Nov 2026, 11:00 IST (was 27 Oct 2026, 11:00 IST)" in text
+    # The gap is named, with the page to open.
+    assert (
+        "- **Check:** not shown, because the quote was not found on the page: Bid Due. "
+        "Read the corrigendum itself. _(Corrigendum No. 2, p.1)_"
+    ) in text
+    # Later corrigenda are not touched.
+    assert "- Bid Due: 10 Dec 2026, 11:00 IST (was 25 Nov 2026, 11:00 IST)" in text
+    assert text.count("**Check:**") == 1
+
+
+def test_corrigenda_section_counts_notes_that_failed_the_check():
+    corrigenda = gold_corrigenda()
+    corrigenda[0].notes = [
+        CorrigendumNote(summary="Clause 4 is replaced", source=source(2, "Corrigendum No. 1")),
+        CorrigendumNote(
+            summary="Never checked", source=source(3, "Corrigendum No. 1", verified=False)
+        ),
+        CorrigendumNote(
+            summary="Also never checked", source=source(4, "Corrigendum No. 1", verified=False)
+        ),
+    ]
+    text = render_corrigenda(corrigenda)
+    assert "- Clause 4 is replaced _(Corrigendum No. 1, p.2)_" in text
+    assert "Never checked" not in text and "Also never checked" not in text
+    assert "not found on the page: 2 other changes. Read the corrigendum itself." in text
 
 
 def test_search_text_holds_the_words_a_bidder_might_search_for():
